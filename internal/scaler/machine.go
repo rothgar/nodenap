@@ -329,7 +329,18 @@ func (x *machineStep) shuttingDown(ctx context.Context) error {
 				return nil
 			}
 			if err := x.s.Drivers.PowerCut(ctx, *spec.PowerCut, x.target()); err != nil {
-				return err
+				// The OS is down, so the machine is off in every way that
+				// matters to the cluster. Retry the cut for a while, but
+				// don't hold the power-off slot (and every other machine's
+				// power-off) on an unreachable plug forever.
+				if x.since() <= x.to.shutdown {
+					return err
+				}
+				x.s.event(x.m, corev1.EventTypeWarning, "PowerCutFailed",
+					"OS shut down but the power cut kept failing for %s; counting the machine as off: %v", x.to.shutdown, err)
+				x.m.Status.PoweredOffAt = &metav1.Time{Time: x.s.now()}
+				x.transition(v1alpha1.PowerOff, "OS shut down; power cut failed: "+err.Error())
+				return nil
 			}
 		}
 		x.m.Status.PoweredOffAt = &metav1.Time{Time: x.s.now()}

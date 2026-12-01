@@ -217,6 +217,34 @@ func TestFullPowerCycle(t *testing.T) {
 	}
 }
 
+// A plug that can't be reached must not keep a machine whose OS is already
+// down in ShuttingDown forever: that holds the power-off slot for everyone.
+func TestUnreachablePowerCutDoesNotBlockForever(t *testing.T) {
+	h := newHarness(t, policy(false), node("cp", true, "4", "8Gi", map[string]string{"node-role.kubernetes.io/control-plane": ""}),
+		node("a", true, "4", "8Gi", nil))
+	_ = h.c.Create(context.Background(), h.machine("a", func(m *v1alpha1.Machine) {
+		m.Spec.PowerCut = &v1alpha1.Driver{HTTP: &v1alpha1.HTTPRequest{URL: "http://127.0.0.1:1/cut"}}
+	}))
+	h.run()
+	h.override("a", "off")
+	h.run() // Draining
+	h.run() // → ShuttingDown
+	h.state("a", v1alpha1.PowerShuttingDown)
+	h.setReady("a", false)
+	h.now = h.now.Add(time.Minute)
+	h.run() // cut fails: keep trying
+	h.state("a", v1alpha1.PowerShuttingDown)
+	if !strings.Contains(h.m("a").Status.Message, "powerCut") {
+		t.Fatalf("the failing cut should be reported: %q", h.m("a").Status.Message)
+	}
+	h.now = h.now.Add(defaultShutdownTime)
+	h.run() // past shutdownTimeout: the OS is down, so it's off
+	h.state("a", v1alpha1.PowerOff)
+	if m := h.m("a"); m.Status.PoweredOffAt == nil || !strings.Contains(m.Status.Message, "power cut failed") {
+		t.Fatalf("want Off with the cut failure noted, got %q", m.Status.Message)
+	}
+}
+
 func TestDrainCancelled(t *testing.T) {
 	h := newHarness(t, policy(false), node("a", true, "4", "8Gi", nil), pod("web", "a", "ReplicaSet"))
 	_ = h.c.Create(context.Background(), h.machine("a"))

@@ -108,7 +108,10 @@ Booting ─(every powerOn driver timed out)→ Failed ─(backoff)→ Off → Bo
 - **ShuttingDown:** the `shutdown` driver is called. Once the Node is
   NotReady (and `powerCutDelay` has passed) the `powerCut` driver runs, if
   set. If the OS hasn't stopped by `shutdownTimeout`, power is cut (or the
-  machine goes `Failed` if there's no `powerCut`).
+  machine goes `Failed` if there's no `powerCut`). If the OS has stopped but
+  the `powerCut` keeps failing (an unreachable plug), it's retried until
+  `shutdownTimeout`, then the machine counts as `Off` anyway with a
+  `PowerCutFailed` event, so it doesn't hold up other machines' power-offs.
 - **Off:** the taint becomes `NoExecute`, because some pods tolerate every
   NoSchedule taint and would otherwise be scheduled onto the dead node. Pods
   still bound to the node a minute after it went NotReady are force-deleted
