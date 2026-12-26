@@ -24,6 +24,7 @@ import (
 
 	v1alpha1 "github.com/rothgar/nodenap/api/v1alpha1"
 	"github.com/rothgar/nodenap/internal/drivers"
+	"github.com/rothgar/nodenap/internal/planner"
 )
 
 // harness runs the real loop against a fake API server, with machines
@@ -709,5 +710,71 @@ func TestOmniUpgradeWakesOffMachines(t *testing.T) {
 	h.state("gpu", v1alpha1.PowerBooting)
 	if r := h.m("gpu").Status.TargetReason; r != "upgrade: Omni Talos upgrading 1.14.5 → 1.14.7" {
 		t.Fatalf("reason %q", r)
+	}
+}
+
+// A plug whose meter sticks at 0 W while the machine runs made powering off
+// look worthless (0 W saved), so the machine stayed on for good. An
+// implausible reading must be discarded and the profile used instead.
+func TestImplausibleSensorReadingFallsBackToProfile(t *testing.T) {
+	var mu sync.Mutex
+	watts := "0.0"
+	plug := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, _ = w.Write([]byte(`{"output":true,"apower":` + watts + `}`))
+	}))
+	defer plug.Close()
+
+	h := newHarness(t, policy(false), node("cp", true, "4", "8Gi", map[string]string{"node-role.kubernetes.io/control-plane": ""}),
+		node("box", true, "16", "64Gi", nil))
+	if err := h.c.Create(context.Background(), h.machine("box", func(m *v1alpha1.Machine) {
+		m.Spec.Sensor = &v1alpha1.Driver{HTTP: &v1alpha1.HTTPRequest{URL: plug.URL, Field: "apower"}}
+		m.Spec.Profile = v1alpha1.Profile{IdleWatts: "120", OffWatts: "0"}
+	})); err != nil {
+		t.Fatal(err)
+	}
+	h.run()
+	if got := h.m("box").Status.MeasuredWatts; got != "" {
+		t.Fatalf("0 W from a Ready node should be discarded, status shows %q", got)
+	}
+	h.now = h.now.Add(20 * time.Minute)
+	h.run()
+	if m := h.m("box"); m.Status.Target != v1alpha1.TargetOff {
+		t.Fatalf("idle box with a stuck sensor should still be planned off from its profile: target %s (%s)", m.Status.Target, m.Status.TargetReason)
+	}
+
+	// A working meter is used as before.
+	mu.Lock()
+	watts = "131.5"
+	mu.Unlock()
+	h2 := newHarness(t, policy(false), node("box", true, "16", "64Gi", nil))
+	_ = h2.c.Create(context.Background(), h2.machine("box", func(m *v1alpha1.Machine) {
+		m.Spec.Sensor = &v1alpha1.Driver{HTTP: &v1alpha1.HTTPRequest{URL: plug.URL, Field: "apower"}}
+	}))
+	h2.run()
+	if got := h2.m("box").Status.MeasuredWatts; got != "131.5" {
+		t.Fatalf("good reading: status %q, want 131.5", got)
+	}
+}
+
+func TestPlausibleWatts(t *testing.T) {
+	for _, c := range []struct {
+		w      float64
+		p      planner.Profile
+		wantOK bool
+	}{
+		{0, planner.Profile{}, false},
+		{0.4, planner.Profile{}, false},
+		{2, planner.Profile{OffWatts: 2}, false}, // standby draw, but the node is Ready
+		{2.5, planner.Profile{OffWatts: 2}, true},
+		{12, planner.Profile{}, true},
+		{1300, planner.Profile{MaxWatts: 1300}, true},
+		{2500, planner.Profile{MaxWatts: 1300}, false},
+		{2500, planner.Profile{}, true}, // no max configured
+	} {
+		if err := plausibleWatts(c.w, c.p); (err == nil) != c.wantOK {
+			t.Errorf("plausibleWatts(%v, %+v) = %v, want ok=%v", c.w, c.p, err, c.wantOK)
+		}
 	}
 }

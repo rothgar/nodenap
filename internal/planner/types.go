@@ -70,6 +70,9 @@ type Node struct {
 	Pods          []*corev1.Pod
 	Profile       Profile
 	MeasuredWatts *float64
+	// SensorFault says why this run's sensor reading was unusable (read
+	// error or implausible value); MeasuredWatts is then nil.
+	SensorFault   string
 	Priority      int32
 	UnneededSince *time.Time
 	// Override from the nodenap.rothgar.github.io/override annotation.

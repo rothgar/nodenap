@@ -42,6 +42,9 @@ var (
 	Wakes = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "nodenap_wakes_total", Help: "Machines woken and Ready.",
 	})
+	SensorFaults = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "nodenap_sensor_faults_total", Help: "Sensor readings discarded (read error or implausible value).",
+	}, []string{"machine"})
 	FailedBoots = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "nodenap_failed_boots_total", Help: "Wakes where every powerOn driver timed out.",
 	})
@@ -62,6 +65,6 @@ var (
 func init() {
 	crmetrics.Registry.MustRegister(MachineState, MachineWatts, Price, EffectivePrice, GridPower,
 		BatterySoC, MachinesWatts, CostPerHour, PendingPods, Actions, Errors,
-		EnergySaved, CostSaved, OffSeconds, Wakes, FailedBoots, WakeSeconds,
+		EnergySaved, CostSaved, OffSeconds, Wakes, FailedBoots, SensorFaults, WakeSeconds,
 		LifetimeEnergy, LifetimeCost, LifetimeHoursOff, LifetimeWakes, LifetimeFailedBoots, SavingsSince)
 }

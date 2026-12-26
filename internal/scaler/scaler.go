@@ -281,6 +281,22 @@ func plannerSettings(spec v1alpha1.PowerPolicySpec) (planner.Settings, func(*cor
 	}, ignored, nil
 }
 
+// minOnWatts is the least a Ready machine can plausibly draw. Below it the
+// sensor is measuring something else (a stuck meter, the wrong outlet).
+const minOnWatts = 1.0
+
+// plausibleWatts rejects readings a Ready machine can't produce: at or below
+// its off draw (or under minOnWatts), or far above its rated maximum.
+func plausibleWatts(w float64, p planner.Profile) error {
+	if w < minOnWatts || w <= p.OffWatts {
+		return fmt.Errorf("sensor reads %.1fW while the node is Ready (offWatts %.1fW)", w, p.OffWatts)
+	}
+	if p.MaxWatts > 0 && w > 1.5*p.MaxWatts {
+		return fmt.Errorf("sensor reads %.1fW, over 1.5x maxWatts (%.0fW)", w, p.MaxWatts)
+	}
+	return nil
+}
+
 // profile merges the configured profile with defaults.
 func profile(m *v1alpha1.Machine) planner.Profile {
 	p := m.Spec.Profile
@@ -375,11 +391,19 @@ func (s *Scaler) plannerInput(ctx context.Context, spec v1alpha1.PowerPolicySpec
 					defer wg.Done()
 					mctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 					defer cancel()
-					if w, err := s.Drivers.Watts(mctx, *m.Spec.Sensor, drivers.Machine{NodeName: name, Node: node}); err == nil {
-						pn.MeasuredWatts = &w
-					} else {
-						log.FromContext(ctx).V(1).Info("sensor failed", "machine", m.Name, "err", err.Error())
+					w, err := s.Drivers.Watts(mctx, *m.Spec.Sensor, drivers.Machine{NodeName: name, Node: node})
+					if err == nil {
+						err = plausibleWatts(w, profile(m))
 					}
+					if err != nil {
+						// Plan from the profile instead: a bogus reading (a plug
+						// whose meter stuck at 0 W) makes powering off look
+						// worthless and keeps the machine on indefinitely.
+						pn.SensorFault = err.Error()
+						log.FromContext(ctx).Info("sensor reading unusable, using profile estimate", "machine", m.Name, "err", pn.SensorFault)
+						return
+					}
+					pn.MeasuredWatts = &w
 				}()
 			}
 		}
@@ -410,8 +434,10 @@ func (s *Scaler) act(ctx context.Context, spec v1alpha1.PowerPolicySpec, machine
 		log.FromContext(ctx).Info("plan", "machine", a.Node, "target", a.Target, "reason", a.Reason, "dryRun", spec.DryRun)
 	}
 	measured := map[string]*float64{}
+	faults := map[string]string{}
 	for _, n := range in.Nodes {
 		measured[n.Name] = n.MeasuredWatts
+		faults[n.Name] = n.SensorFault
 	}
 	to := timeouts{
 		boot:     dur(spec.ScaleUp.BootTimeout, defaultBootTimeout),
@@ -460,7 +486,13 @@ func (s *Scaler) act(ctx context.Context, spec v1alpha1.PowerPolicySpec, machine
 			// scale-down slot goes to another machine.
 			st.UnneededSince = nil
 		}
-		if w := measured[name]; w != nil {
+		if fault := faults[name]; fault != "" {
+			metrics.SensorFaults.WithLabelValues(m.Name).Inc()
+			s.event(m, corev1.EventTypeWarning, "SensorFault", "%s; planning from the profile estimate", fault)
+			// Drop the last reading so status (and savings accounting) don't
+			// keep reporting a number the sensor can no longer back up.
+			st.MeasuredWatts, st.MeasuredAt = "", nil
+		} else if w := measured[name]; w != nil {
 			old, _ := energy.ParseDecimal(st.MeasuredWatts, -1000)
 			if st.MeasuredAt == nil || in.Now.Sub(st.MeasuredAt.Time) > 5*time.Minute || abs(old-*w) >= 1 {
 				st.MeasuredWatts = strconv.FormatFloat(*w, 'f', 1, 64)

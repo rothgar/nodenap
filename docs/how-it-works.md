@@ -150,6 +150,7 @@ Exported on `:18080/metrics`:
 |---|---|
 | `nodenap_machine_state{machine,state}` | 1 for the current state |
 | `nodenap_machine_watts{machine,source="measured"}` | sensor readings |
+| `nodenap_sensor_faults_total{machine}` | sensor readings discarded (failed or implausible) |
 | `nodenap_price_per_kwh` | import price now |
 | `nodenap_effective_price_per_kwh` | marginal price of extra load now |
 | `nodenap_grid_power_watts`, `nodenap_battery_soc_percent` | energy readings |

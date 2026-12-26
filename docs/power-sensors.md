@@ -101,6 +101,16 @@ sensor:
     headersSecretRef: {name: ha-headers}   # key Authorization: "Bearer <token>"
 ```
 
+## Bad readings
+
+A reading the machine can't be drawing while its node is Ready is discarded:
+under 1 W, at or below `profile.offWatts`, or over 1.5x `profile.maxWatts`
+(a smart plug whose meter stuck at 0 W, or a sensor on the wrong outlet). The
+scaler then plans from the profile, as if there were no sensor, clears
+`status.measuredWatts`, emits a `SensorFault` warning event on the Machine
+and counts it in `nodenap_sensor_faults_total`. Failed reads are reported
+the same way.
+
 ## Measuring hardware that isn't a Kubernetes node
 
 The scaler only manages Kubernetes nodes. To graph the rest of your homelab
