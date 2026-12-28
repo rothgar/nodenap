@@ -1,3 +1,8 @@
+> [!IMPORTANT]
+> **nodenap has moved to Tangled: <https://tangled.org/justingarrison.com/nodenap>**
+>
+> New releases, the image and the Helm chart (`oci://public.ecr.aws/jg/charts/nodenap`) come from there, and the docs are at <https://nodenap.pages.dev>. This GitHub copy is archived, and its old images and charts stay available.
+
 # nodenap
 
 Power your homelab's machines on and off automatically, so your Kubernetes
